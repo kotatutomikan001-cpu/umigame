@@ -148,6 +148,11 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
     <label>質問と回答の一覧</label>
     <div id="summaryList"></div>
     <button id="btnCopySummary">まとめをテキストでコピー</button>
+    <button id="btnSaveImage">まとめを画像として保存</button>
+    <div id="summaryImageWrap" class="hidden">
+      <p class="note">保存できない場合は、下の画像を長押し（PCでは右クリック）して保存してください。</p>
+      <img id="summaryImagePreview" alt="まとめ画像" style="max-width:100%;border-radius:12px;border:2px solid #8fd0d8;display:block">
+    </div>
     <button id="btnResume" class="subbtn hidden">続ける（プレイに戻る）</button>
     <button id="btnNewGame" class="hidden">新しい問題を出す（ゲームマスター）</button>
     <button id="btnLeave2" class="subbtn">部屋を出る</button>
@@ -160,7 +165,7 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
 const $=id=>document.getElementById(id);
 const PREFIX='umigame-soup-room-';
 const ANSWERS={yes:'はい',no:'いいえ',irr:'関係ありません',correct:'正解です'};
-const APP_VERSION=5; // bump when sync format changes; invite links carry &v= to beat cache
+const APP_VERSION=6; // bump when sync format changes; invite links carry &v= to beat cache
 
 let peer=null, isHost=false, roomCode='', myName='';
 let conns=new Map(); // host: peerId -> {conn,name}
@@ -544,6 +549,7 @@ function renderSummary(){
     });
   }
   $('btnNewGame').classList.toggle('hidden',!isHost);
+  if(renderSummary._problem!==view.problem){renderSummary._problem=view.problem;$('summaryImageWrap').classList.add('hidden');$('summaryImagePreview').removeAttribute('src');}
   $('btnResume').classList.toggle('hidden',!isHost);
 }
 
@@ -592,6 +598,159 @@ function onImageChosen(file){
   reader.readAsDataURL(file);
 }
 
+
+// ---------- Summary image ----------
+// Draw the whole summary onto one tall canvas (wrapping long text, growing
+// the height so nothing is cut off) and save it as a PNG. The generated
+// image is also shown on screen so phones can long-press to save it.
+const SUMMARY_IMG_W=1080;
+function wrapTextLines(ctx,text,maxWidth){
+  const lines=[];
+  String(text==null?'':text).split('\n').forEach(par=>{
+    if(par===''){lines.push('');return;}
+    let line='';
+    for(const ch of par){
+      if(line && ctx.measureText(line+ch).width>maxWidth){lines.push(line);line=ch;}
+      else line+=ch;
+    }
+    lines.push(line);
+  });
+  return lines.length?lines:[''];
+}
+// Build the list of blocks to draw. Each text block carries its wrapped
+// lines (measured with the given ctx) so height can be totalled exactly.
+function summaryImageBlocks(ctx,img){
+  const W=SUMMARY_IMG_W,pad=56,inner=W-pad*2;
+  const F=(size,bold)=>((bold?'bold ':'')+size+'px "Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif');
+  const blocks=[];
+  const text=(t,size,opts)=>{
+    opts=opts||{};
+    ctx.font=F(size,opts.bold);
+    const indent=opts.indent||0;
+    const lines=wrapTextLines(ctx,t,inner-indent-(opts.box?36:0));
+    blocks.push({type:'text',lines:lines,font:F(size,opts.bold),color:opts.color||'#173a3f',
+      lh:Math.round(size*1.45),gap:opts.gap||0,indent:indent,box:opts.box||'',align:opts.align||'left'});
+  };
+  text('🐢 ウミガメのスープ まとめ',46,{bold:true,color:'#0d5c63',align:'center',gap:6});
+  if(roomCode)text('部屋番号 '+roomCode,24,{color:'#5b858b',align:'center',gap:18});
+  text('問題文',32,{bold:true,color:'#0d5c63',gap:8});
+  text(view.problem||'',30,{box:'#f2fbfb',gap:14});
+  if(img){
+    const iw=Math.min(inner,img.naturalWidth||inner);
+    const ih=Math.round(iw*(img.naturalHeight||1)/(img.naturalWidth||iw));
+    blocks.push({type:'image',img:img,w:iw,h:ih,gap:14});
+  }else if(view.image){
+    text('（問題文に画像あり）',24,{color:'#5b858b',gap:14});
+  }
+  if(view.truth){
+    text('真相・答え',32,{bold:true,color:'#0d5c63',gap:8});
+    text(view.truth,30,{box:'#fff8e6',gap:14});
+  }
+  text('質問と回答の一覧',32,{bold:true,color:'#0d5c63',gap:10});
+  const items=timeline(view);
+  if(!items.length)text('質問はありませんでした。',28,{color:'#5b858b'});
+  let qi=0;
+  items.forEach(it=>{
+    if(it.n){
+      text('ゲームマスターの補足',22,{bold:true,color:'#8a6d1a',gap:4});
+      text(it.n.text,27,{box:'#fff8e6',gap:16});
+      return;
+    }
+    const q=it.q;qi++;
+    text(qi+'. '+q.name+'さんの質問',22,{bold:true,color:'#5b858b',gap:2});
+    text(q.text,29,{gap:4});
+    const ans=q.answer?(ANSWERS[q.answer]||q.answer):'未回答';
+    const ansColor=q.good?'#d40000':(!q.answer?'#8a6d1a':q.answer==='yes'?'#1b7a43':q.answer==='no'?'#b03a2e':q.answer==='correct'?'#8a5a00':'#55556e');
+    text('→ '+ans+(q.good?'（いい質問です）':''),29,{bold:true,color:ansColor,gap:q.note?6:16});
+    if(q.note){
+      text('ゲームマスターの補足',22,{bold:true,color:'#8a6d1a',gap:4});
+      text(q.note,27,{box:'#fff8e6',gap:16});
+    }
+  });
+  return blocks;
+}
+function summaryImageHeight(blocks){
+  let h=48; // top padding
+  blocks.forEach(b=>{
+    if(b.type==='image')h+=b.h+(b.gap||0);
+    else h+=b.lines.length*b.lh+(b.box?24:0)+(b.gap||0);
+  });
+  return h+40; // bottom padding
+}
+function roundRectPath(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+}
+function drawSummaryImage(img){
+  const canvas=document.createElement('canvas');
+  canvas.width=SUMMARY_IMG_W;canvas.height=10;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)throw new Error('canvas unavailable');
+  const blocks=summaryImageBlocks(ctx,img);
+  canvas.height=summaryImageHeight(blocks);
+  const W=canvas.width,H=canvas.height,pad=56;
+  const grad=ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#bfe8ef');grad.addColorStop(1,'#e8f7f4');
+  ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(255,255,255,.94)';
+  roundRectPath(ctx,24,24,W-48,H-48,28);ctx.fill();
+  ctx.strokeStyle='#8fd0d8';ctx.lineWidth=3;ctx.stroke();
+  let y=48;
+  blocks.forEach(b=>{
+    if(b.type==='image'){
+      ctx.drawImage(b.img,pad+(W-pad*2-b.w)/2,y,b.w,b.h);
+      y+=b.h+(b.gap||0);return;
+    }
+    const boxH=b.lines.length*b.lh+(b.box?24:0);
+    if(b.box){
+      ctx.fillStyle=b.box;
+      roundRectPath(ctx,pad+b.indent,y,W-pad*2-b.indent,boxH,16);ctx.fill();
+    }
+    ctx.font=b.font;ctx.fillStyle=b.color;ctx.textBaseline='top';
+    b.lines.forEach((line,i)=>{
+      const x=b.align==='center'?W/2:pad+b.indent+(b.box?18:0);
+      ctx.textAlign=b.align==='center'?'center':'left';
+      ctx.fillText(line,x,y+(b.box?12:0)+i*b.lh);
+    });
+    y+=boxH+(b.gap||0);
+  });
+  return canvas;
+}
+function summaryImageFilename(){
+  const d=new Date(),z=n=>String(n).padStart(2,'0');
+  return 'umigame-soup-'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())+'.png';
+}
+async function saveSummaryImage(){
+  const btn=$('btnSaveImage');
+  btn.disabled=true;setStatus('まとめ画像を作っています…');
+  try{
+    let img=null;
+    if(view.image){
+      img=await new Promise(res=>{
+        const im=new Image();
+        im.onload=()=>res(im);im.onerror=()=>res(null);
+        im.src=view.image;
+      });
+    }
+    const canvas=drawSummaryImage(img);
+    const blob=await new Promise(res=>{
+      if(canvas.toBlob)canvas.toBlob(res,'image/png');
+      else res(null);
+    });
+    const url=blob?URL.createObjectURL(blob):canvas.toDataURL('image/png');
+    const prev=$('summaryImagePreview');
+    prev.src=url;
+    $('summaryImageWrap').classList.remove('hidden');
+    const a=document.createElement('a');
+    a.href=url;a.download=summaryImageFilename();
+    document.body.appendChild(a);a.click();a.remove();
+    setStatus('まとめ画像を保存しました。保存されない場合は下の画像を長押しして保存してください。');
+  }catch(e){
+    setStatus('まとめ画像を作れませんでした。',true);
+  }finally{btn.disabled=false;}
+}
+
 // ---------- Wire up ----------
 $('btnCreate').onclick=createRoom;
 $('btnJoin').onclick=joinRoom;
@@ -616,6 +775,7 @@ $('btnInvite').onclick=async()=>{
   try{await navigator.clipboard.writeText(url);setStatus('招待リンクをコピーしました。');}
   catch(e){setStatus('招待リンク: '+url);}
 };
+$('btnSaveImage').onclick=saveSummaryImage;
 $('btnCopySummary').onclick=async()=>{
   try{await navigator.clipboard.writeText(summaryText());setStatus('まとめをコピーしました。');}
   catch(e){setStatus('コピーできませんでした。',true);}
