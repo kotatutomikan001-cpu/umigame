@@ -43,6 +43,9 @@ h2{font-size:17px;margin:4px 0 8px;color:#0d5c63}
 .ans.irr{background:#e8e8f0;color:#55556e}
 .ans.wait{background:#fff3cd;color:#8a6d1a}
 .ans.correct{background:#ffe9a8;color:#8a5a00;border:1.5px solid #e6b800}
+.ans.good{background:#ffe1e1;color:#d40000;border:1.5px solid #e03131}
+.goodcheck{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:bold;color:#d40000;margin:8px 0 2px;cursor:pointer}
+.goodcheck input{width:22px;height:22px;accent-color:#d40000;cursor:pointer}
 .ansbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .ansbtns button{margin:0;padding:10px 4px;font-size:15px;flex:1 1 40%}
 .ansbtns .b-yes{background:#2ea36b}.ansbtns .b-no{background:#d95f4b}.ansbtns .b-irr{background:#7a7a96}.ansbtns .b-correct{background:#e6a817}
@@ -157,7 +160,7 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
 const $=id=>document.getElementById(id);
 const PREFIX='umigame-soup-room-';
 const ANSWERS={yes:'はい',no:'いいえ',irr:'関係ありません',correct:'正解です'};
-const APP_VERSION=3; // bump when sync format changes; invite links carry &v= to beat cache
+const APP_VERSION=4; // bump when sync format changes; invite links carry &v= to beat cache
 
 let peer=null, isHost=false, roomCode='', myName='';
 let conns=new Map(); // host: peerId -> {conn,name}
@@ -166,6 +169,7 @@ let seq=0;
 let pendingImage='';   // host: image chosen in setup, not yet posed
 let cachedImage='';    // guest: last image received (sent only when it changes)
 let draftNotes={};     // host: unsent supplement drafts per question id
+let draftGood={};      // host: unsent "いい質問です" checks per question id
 // Authoritative state (host). Guests keep a mirrored copy in `view`.
 let state={phase:'setup',problem:'',truth:'',image:'',imageId:0,questions:[],notes:[],members:[]};
 let view={phase:'setup',problem:'',truth:'',image:'',questions:[],notes:[],members:[]};
@@ -184,7 +188,7 @@ function genCode(){
 function publicState(withImage){
   const s={ver:APP_VERSION,phase:state.phase,problem:state.problem,
     truth:state.phase==='finished'?state.truth:'',
-    questions:state.questions.map(q=>({id:q.id,ord:q.ord,name:q.name,text:q.text,answer:q.answer,note:q.note||''})),
+    questions:state.questions.map(q=>({id:q.id,ord:q.ord,name:q.name,text:q.text,answer:q.answer,note:q.note||'',good:!!q.good})),
     notes:state.notes.map(n=>({id:n.id,ord:n.ord,text:n.text})),
     members:state.members.slice()};
   if(withImage)s.image=state.image;
@@ -209,7 +213,7 @@ function createRoom(){
   if(!window.Peer){setStatus('接続用ライブラリを読み込めませんでした。ネットに接続して開き直してください。',true);return;}
   roomCode=genCode();isHost=true;
   state={phase:'setup',problem:'',truth:'',image:'',imageId:0,questions:[],notes:[],members:[]};
-  pendingImage='';draftNotes={};updateImagePreview();
+  pendingImage='';draftNotes={};draftGood={};updateImagePreview();
   setStatus('部屋を作っています…');
   peer=new Peer(PREFIX+roomCode);
   peer.on('open',()=>{
@@ -256,7 +260,7 @@ function hostOnData(conn,d){
     const c=conns.get(conn.peer);if(!c)return;
     const text=esc(d.text).trim().slice(0,500);
     if(!text)return;
-    state.questions.push({id:++seq,ord:seq,name:c.name,text:text,answer:null,note:''});
+    state.questions.push({id:++seq,ord:seq,name:c.name,text:text,answer:null,note:'',good:false});
     broadcast();
     setStatus(c.name+'さんから質問が届きました。');
   }
@@ -267,7 +271,7 @@ function gmStart(){
   state.problem=problem;
   state.truth=$('truthInput').value.trim();
   state.image=pendingImage;state.imageId++;
-  state.questions=[];state.notes=[];draftNotes={};state.phase='playing';
+  state.questions=[];state.notes=[];draftNotes={};draftGood={};state.phase='playing';
   setStatus('出題しました。質問を待っています。');
   broadcast();
 }
@@ -280,6 +284,10 @@ function gmAnswer(id,answer){
   const ta=document.querySelector('textarea.noteinput[data-qid="'+id+'"]');
   q.note=esc(ta?ta.value:draftNotes[id]).trim().slice(0,500);
   delete draftNotes[id];
+  // Same direct read for the "いい質問です" checkbox.
+  const cb=document.querySelector('input.goodinput[data-qid="'+id+'"]');
+  q.good=cb?!!cb.checked:!!draftGood[id];
+  delete draftGood[id];
   if(answer==='correct'){
     state.phase='finished';
     broadcast();
@@ -309,7 +317,7 @@ function gmResume(){
 function gmNewGame(){
   state={phase:'setup',problem:'',truth:'',image:'',imageId:state.imageId+1,questions:[],notes:[],members:state.members};
   $('problemInput').value='';$('truthInput').value='';$('gmNoteInput').value='';
-  pendingImage='';draftNotes={};$('imageInput').value='';updateImagePreview();
+  pendingImage='';draftNotes={};draftGood={};$('imageInput').value='';updateImagePreview();
   setStatus('新しい問題を入力してください。');
   broadcast();
 }
@@ -416,7 +424,8 @@ function qaNode(q,showButtons){
   div.appendChild(who);div.appendChild(qt);
   if(q.answer){
     const a=document.createElement('span');
-    a.className='ans '+q.answer;a.textContent=ANSWERS[q.answer]||q.answer;
+    a.className='ans '+q.answer+(q.good?' good':'');
+    a.textContent=(ANSWERS[q.answer]||q.answer)+(q.good?'（いい質問です）':'');
     div.appendChild(a);
     if(q.note)div.appendChild(suppNode(q.note));
   }else if(showButtons){
@@ -426,6 +435,14 @@ function qaNode(q,showButtons){
     ni.value=draftNotes[q.id]||'';
     ni.oninput=()=>{draftNotes[q.id]=ni.value;};
     div.appendChild(ni);
+    const gl=document.createElement('label');gl.className='goodcheck';
+    const cb=document.createElement('input');
+    cb.type='checkbox';cb.className='goodinput';cb.setAttribute('data-qid',q.id);
+    cb.checked=!!draftGood[q.id];
+    cb.onchange=()=>{draftGood[q.id]=cb.checked;};
+    const gt=document.createElement('span');gt.textContent='いい質問です（回答が赤字になります）';
+    gl.appendChild(cb);gl.appendChild(gt);
+    div.appendChild(gl);
     const btns=document.createElement('div');btns.className='ansbtns';
     [['yes','はい','b-yes'],['no','いいえ','b-no'],['irr','関係ありません','b-irr'],['correct','正解です','b-correct']].forEach(([v,label,cls])=>{
       const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=label;
@@ -483,6 +500,7 @@ function summaryText(){
     if(it.n){s+='【補足】'+it.n.text+'\n';return;}
     const q=it.q;qi++;
     s+=qi+'. '+q.name+'「'+q.text+'」→ '+(q.answer?ANSWERS[q.answer]:'未回答');
+    if(q.good)s+='（いい質問です）';
     if(q.note)s+='（補足: '+q.note+'）';
     s+='\n';
   });
