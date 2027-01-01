@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ウミガメのスープ 部屋</title>
+<meta name="description" content="部屋を作ってゲームマスターと回答者に分かれて遊ぶウミガメのスープ">
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;background:linear-gradient(180deg,#bfe8ef,#e8f7f4);color:#173a3f;min-height:100dvh}
+main{max-width:760px;margin:0 auto;padding:14px 12px 28px}
+h1{font-size:26px;margin:8px 0 2px;text-align:center;color:#0d5c63}
+.sub{text-align:center;color:#3d6b70;font-size:13px;margin:0 0 14px}
+.card{background:rgba(255,255,255,.92);border:2px solid #8fd0d8;border-radius:16px;padding:14px;margin:12px 0;box-shadow:0 4px 14px rgba(13,92,99,.12)}
+label{display:block;font-weight:bold;font-size:14px;margin:10px 0 4px}
+input[type=text],textarea{width:100%;font-size:16px;padding:10px;border:2px solid #b7dde2;border-radius:10px;background:#fff;color:#173a3f;font-family:inherit}
+textarea{resize:vertical;min-height:64px;line-height:1.5}
+button{font-family:inherit;font-size:16px;font-weight:bold;border:none;border-radius:12px;padding:12px 16px;cursor:pointer;background:#15919b;color:#fff;width:100%;margin:8px 0}
+button:active{transform:translateY(1px)}
+button:disabled{background:#a9c6c9;cursor:default}
+button.subbtn{background:#e6f4f5;color:#0d5c63;border:2px solid #8fd0d8}
+button.danger{background:#e07856}
+.row{display:flex;gap:8px}
+.row>*{flex:1}
+#status{font-size:14px;text-align:center;min-height:20px;color:#0d5c63;font-weight:bold;margin:8px 0;white-space:pre-wrap;word-break:break-word}
+#status.err{color:#c0392b}
+.hidden{display:none!important}
+.roomline{text-align:center;font-size:15px}
+.roomcode{font-size:28px;font-weight:bold;letter-spacing:3px;color:#0d5c63}
+.members{font-size:13px;color:#3d6b70;text-align:center;margin-top:4px;word-break:break-word}
+#questionText{font-size:18px;line-height:1.7;white-space:pre-wrap;word-break:break-word;background:#f2fbfb;border:2px dashed #8fd0d8;border-radius:12px;padding:12px;min-height:56px}
+#truthText{white-space:pre-wrap;word-break:break-word;line-height:1.6;background:#fff8e6;border:2px solid #f0d48a;border-radius:12px;padding:12px}
+h2{font-size:17px;margin:4px 0 8px;color:#0d5c63}
+#history{display:flex;flex-direction:column;gap:8px}
+.qa{background:#f7fcfc;border:1.5px solid #cfe8eb;border-radius:12px;padding:10px 12px}
+.qa .who{font-size:12px;color:#5b858b;font-weight:bold}
+.qa .q{font-size:16px;line-height:1.55;white-space:pre-wrap;word-break:break-word;margin:2px 0 6px}
+.ans{display:inline-block;font-weight:bold;border-radius:999px;padding:3px 14px;font-size:14px}
+.ans.yes{background:#d8f3dc;color:#1b7a43}
+.ans.no{background:#fde2e2;color:#b03a2e}
+.ans.irr{background:#e8e8f0;color:#55556e}
+.ans.wait{background:#fff3cd;color:#8a6d1a}
+.ansbtns{display:flex;gap:8px;margin-top:6px}
+.ansbtns button{margin:0;padding:10px 4px;font-size:15px}
+.ansbtns .b-yes{background:#2ea36b}.ansbtns .b-no{background:#d95f4b}.ansbtns .b-irr{background:#7a7a96}
+.empty{color:#7ba3a8;font-size:14px;text-align:center;padding:10px 0}
+.note{font-size:12px;color:#5b858b;line-height:1.6}
+#summaryList{display:flex;flex-direction:column;gap:8px}
+@media (max-width:480px){h1{font-size:22px}.roomcode{font-size:24px}}
+</style>
+</head>
+<body>
+<main>
+<h1>🐢 ウミガメのスープ 部屋</h1>
+<p class="sub">ゲームマスターと回答者に分かれて遊ぶ水平思考クイズ</p>
+<div id="status"></div>
+
+<section id="topScreen">
+  <div class="card">
+    <label for="nameInput">あなたの名前</label>
+    <input type="text" id="nameInput" maxlength="20" placeholder="名前を入れてください" autocomplete="off">
+    <button id="btnCreate">部屋を作る（ゲームマスター）</button>
+    <label for="roomInput">部屋番号</label>
+    <input type="text" id="roomInput" maxlength="12" placeholder="例: K7QX3P" autocomplete="off" style="text-transform:uppercase">
+    <button id="btnJoin" class="subbtn">部屋に入る（回答者）</button>
+    <p class="note">ゲームマスターが部屋を作り、部屋番号か招待リンクを回答者に伝えてください。回答者は何人でも参加できます。</p>
+  </div>
+</section>
+
+<section id="gameScreen" class="hidden">
+  <div class="card">
+    <div class="roomline">部屋番号 <span class="roomcode" id="roomCodeLabel"></span></div>
+    <div class="members" id="membersLabel"></div>
+    <div class="row">
+      <button id="btnInvite" class="subbtn">招待リンクをコピー</button>
+      <button id="btnLeave" class="subbtn">部屋を出る</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="gmSetup">
+    <h2>問題を出す（ゲームマスター）</h2>
+    <label for="problemInput">問題文</label>
+    <textarea id="problemInput" rows="4" maxlength="2000" placeholder="例: 男はレストランでウミガメのスープを一口飲み、家に帰って自ら命を絶った。なぜ？"></textarea>
+    <label for="truthInput">真相・答え（任意・終了まで回答者には見えません）</label>
+    <textarea id="truthInput" rows="3" maxlength="2000" placeholder="真相を書いておくと、まとめ画面で全員に表示されます"></textarea>
+    <button id="btnStart">この問題で出題する</button>
+  </div>
+
+  <div class="card hidden" id="problemCard">
+    <h2>問題文</h2>
+    <div id="questionText"></div>
+  </div>
+
+  <div class="card hidden" id="askCard">
+    <h2>質問する（回答者）</h2>
+    <textarea id="askInput" rows="2" maxlength="500" placeholder="はい／いいえで答えられる質問を書いてください"></textarea>
+    <button id="btnAsk">質問を送る</button>
+  </div>
+
+  <div class="card hidden" id="historyCard">
+    <h2>質問と回答</h2>
+    <div id="history"></div>
+  </div>
+
+  <div class="card hidden" id="gmControl">
+    <button id="btnFinish" class="danger">終了してまとめを表示</button>
+  </div>
+</section>
+
+<section id="summaryScreen" class="hidden">
+  <div class="card">
+    <h2>まとめ</h2>
+    <label>問題文</label>
+    <div id="questionText2" style="white-space:pre-wrap;word-break:break-word;line-height:1.7;background:#f2fbfb;border:2px dashed #8fd0d8;border-radius:12px;padding:12px"></div>
+    <div id="truthWrap" class="hidden">
+      <label>真相・答え</label>
+      <div id="truthText"></div>
+    </div>
+    <label>質問と回答の一覧</label>
+    <div id="summaryList"></div>
+    <button id="btnCopySummary">まとめをテキストでコピー</button>
+    <button id="btnNewGame" class="hidden">新しい問題を出す（ゲームマスター）</button>
+    <button id="btnLeave2" class="subbtn">部屋を出る</button>
+  </div>
+</section>
+</main>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const PREFIX='umigame-soup-room-';
+const ANSWERS={yes:'はい',no:'いいえ',irr:'関係ありません'};
+
+let peer=null, isHost=false, roomCode='', myName='';
+let conns=new Map(); // host: peerId -> {conn,name}
+let hostConn=null;   // guest: connection to host
+let seq=0;
+// Authoritative state (host). Guests keep a mirrored copy in `view`.
+let state={phase:'setup',problem:'',truth:'',questions:[],members:[]};
+let view={phase:'setup',problem:'',truth:'',questions:[],members:[]};
+
+function setStatus(msg,err){const s=$('status');s.textContent=msg||'';s.className=err?'err':'';}
+function esc(s){return String(s==null?'':s);}
+function genCode(){
+  const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let c='';for(let i=0;i<6;i++)c+=chars[Math.floor(Math.random()*chars.length)];
+  return c;
+}
+function publicState(){
+  return {phase:state.phase,problem:state.problem,
+    truth:state.phase==='finished'?state.truth:'',
+    questions:state.questions.map(q=>({id:q.id,name:q.name,text:q.text,answer:q.answer})),
+    members:state.members.slice()};
+}
+function broadcast(){
+  const msg={t:'state',state:publicState()};
+  conns.forEach(c=>{try{c.conn.send(msg);}catch(e){}});
+  view=publicState();render();
+}
+function refreshMembers(){
+  state.members=[myName+'（ゲームマスター）'];
+  conns.forEach(c=>state.members.push(c.name));
+}
+
+// ---------- Host ----------
+function createRoom(){
+  myName=readName();if(!myName)return;
+  if(!window.Peer){setStatus('接続用ライブラリを読み込めませんでした。ネットに接続して開き直してください。',true);return;}
+  roomCode=genCode();isHost=true;
+  state={phase:'setup',problem:'',truth:'',questions:[],members:[]};
+  setStatus('部屋を作っています…');
+  peer=new Peer(PREFIX+roomCode);
+  peer.on('open',()=>{
+    refreshMembers();view=publicState();
+    showGame();
+    setStatus('部屋 '+roomCode+' を作りました。回答者の参加を待っています。');
+    render();
+  });
+  peer.on('connection',conn=>{
+    conn.on('open',()=>{});
+    conn.on('data',d=>hostOnData(conn,d));
+    conn.on('close',()=>{
+      if(conns.has(conn.peer)){
+        const nm=conns.get(conn.peer).name;
+        conns.delete(conn.peer);refreshMembers();broadcast();
+        setStatus(nm+'さんが退出しました。');
+      }
+    });
+    conn.on('error',()=>{});
+  });
+  peer.on('error',err=>{
+    if(err.type==='unavailable-id'){ // code collision: retry with a new code
+      try{peer.destroy();}catch(e){}
+      createRoom();return;
+    }
+    setStatus('接続に失敗しました（'+err.type+'）。ネット接続を確認してください。',true);
+  });
+  peer.on('disconnected',()=>{setStatus('接続が切れました。再接続を試みています…',true);try{peer.reconnect();}catch(e){}});
+}
+function hostOnData(conn,d){
+  if(!d||typeof d!=='object')return;
+  if(d.t==='hello'){
+    const name=esc(d.name).slice(0,20)||'回答者';
+    conns.set(conn.peer,{conn:conn,name:name});
+    refreshMembers();broadcast();
+    setStatus(name+'さんが参加しました。');
+  }else if(d.t==='ask'){
+    if(state.phase!=='playing')return;
+    const c=conns.get(conn.peer);if(!c)return;
+    const text=esc(d.text).trim().slice(0,500);
+    if(!text)return;
+    state.questions.push({id:++seq,name:c.name,text:text,answer:null});
+    broadcast();
+    setStatus(c.name+'さんから質問が届きました。');
+  }
+}
+function gmStart(){
+  const problem=$('problemInput').value.trim();
+  if(!problem){setStatus('問題文を入れてください。',true);return;}
+  state.problem=problem;
+  state.truth=$('truthInput').value.trim();
+  state.questions=[];state.phase='playing';
+  setStatus('出題しました。質問を待っています。');
+  broadcast();
+}
+function gmAnswer(id,answer){
+  const q=state.questions.find(q=>q.id===id);
+  if(!q||q.answer)return;
+  q.answer=answer;broadcast();
+}
+function gmFinish(){
+  state.phase='finished';broadcast();
+  setStatus('終了しました。まとめを表示しています。');
+}
+function gmNewGame(){
+  state={phase:'setup',problem:'',truth:'',questions:[],members:state.members};
+  $('problemInput').value='';$('truthInput').value='';
+  setStatus('新しい問題を入力してください。');
+  broadcast();
+}
+
+// ---------- Guest ----------
+function joinRoom(){
+  myName=readName();if(!myName)return;
+  const code=$('roomInput').value.trim().toUpperCase();
+  if(!code){setStatus('部屋番号を入れてください。',true);return;}
+  if(!window.Peer){setStatus('接続用ライブラリを読み込めませんでした。ネットに接続して開き直してください。',true);return;}
+  roomCode=code;isHost=false;
+  setStatus('部屋 '+code+' に接続しています…');
+  peer=new Peer();
+  let opened=false;
+  peer.on('open',()=>{
+    hostConn=peer.connect(PREFIX+code,{reliable:true});
+    hostConn.on('open',()=>{
+      opened=true;
+      hostConn.send({t:'hello',name:myName});
+      showGame();
+      setStatus('部屋 '+code+' に入りました。');
+    });
+    hostConn.on('data',d=>{
+      if(d&&d.t==='state'){view=d.state;render();}
+    });
+    hostConn.on('close',()=>{
+      if(opened)setStatus('ゲームマスターとの接続が切れました。部屋が終わった可能性があります。',true);
+    });
+    hostConn.on('error',()=>setStatus('接続エラーが発生しました。',true));
+  });
+  peer.on('error',err=>{
+    if(err.type==='peer-unavailable')setStatus('部屋 '+code+' が見つかりません。番号を確認してください。',true);
+    else setStatus('接続に失敗しました（'+err.type+'）。',true);
+  });
+  peer.on('disconnected',()=>{setStatus('接続が切れました。再接続を試みています…',true);try{peer.reconnect();}catch(e){}});
+}
+function askQuestion(){
+  const text=$('askInput').value.trim();
+  if(!text){setStatus('質問を書いてください。',true);return;}
+  if(!hostConn||!hostConn.open){setStatus('ゲームマスターに接続できていません。',true);return;}
+  hostConn.send({t:'ask',text:text});
+  $('askInput').value='';
+  setStatus('質問を送りました。');
+}
+
+// ---------- UI ----------
+function readName(){
+  const n=$('nameInput').value.trim().slice(0,20);
+  if(!n){setStatus('名前を入れてください。',true);return '';}
+  try{localStorage.setItem('umigame-soup-name',n);}catch(e){}
+  return n;
+}
+function showGame(){
+  $('topScreen').classList.add('hidden');
+  $('summaryScreen').classList.add('hidden');
+  $('gameScreen').classList.remove('hidden');
+  $('roomCodeLabel').textContent=roomCode;
+}
+function leaveRoom(){
+  try{conns.forEach(c=>c.conn.close());}catch(e){}
+  try{hostConn&&hostConn.close();}catch(e){}
+  try{peer&&peer.destroy();}catch(e){}
+  peer=null;hostConn=null;conns.clear();
+  $('gameScreen').classList.add('hidden');
+  $('summaryScreen').classList.add('hidden');
+  $('topScreen').classList.remove('hidden');
+  setStatus('部屋を出ました。');
+}
+function qaNode(q,showButtons){
+  const div=document.createElement('div');div.className='qa';
+  const who=document.createElement('div');who.className='who';who.textContent=q.name+'さんの質問';
+  const qt=document.createElement('div');qt.className='q';qt.textContent=q.text;
+  div.appendChild(who);div.appendChild(qt);
+  if(q.answer){
+    const a=document.createElement('span');
+    a.className='ans '+q.answer;a.textContent=ANSWERS[q.answer]||q.answer;
+    div.appendChild(a);
+  }else if(showButtons){
+    const btns=document.createElement('div');btns.className='ansbtns';
+    [['yes','はい','b-yes'],['no','いいえ','b-no'],['irr','関係ありません','b-irr']].forEach(([v,label,cls])=>{
+      const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=label;
+      b.onclick=()=>gmAnswer(q.id,v);
+      btns.appendChild(b);
+    });
+    div.appendChild(btns);
+  }else{
+    const a=document.createElement('span');a.className='ans wait';a.textContent='回答待ち';
+    div.appendChild(a);
+  }
+  return div;
+}
+function render(){
+  const v=view;
+  $('membersLabel').textContent='参加者: '+(v.members&&v.members.length?v.members.join('、'):'');
+  if(v.phase==='finished'){renderSummary();return;}
+  $('summaryScreen').classList.add('hidden');
+  if(!$('topScreen').classList.contains('hidden'))return;
+  $('gameScreen').classList.remove('hidden');
+  $('gmSetup').classList.toggle('hidden',!(isHost&&v.phase==='setup'));
+  $('problemCard').classList.toggle('hidden',v.phase!=='playing');
+  $('askCard').classList.toggle('hidden',!(!isHost&&v.phase==='playing'));
+  $('historyCard').classList.toggle('hidden',v.phase!=='playing');
+  $('gmControl').classList.toggle('hidden',!(isHost&&v.phase==='playing'));
+  if(v.phase==='playing'){
+    $('questionText').textContent=v.problem;
+    const h=$('history');h.innerHTML='';
+    if(!v.questions.length){
+      const e=document.createElement('div');e.className='empty';
+      e.textContent=isHost?'まだ質問はありません。':'まだ質問はありません。最初の質問をどうぞ。';
+      h.appendChild(e);
+    }else{
+      v.questions.forEach(q=>h.appendChild(qaNode(q,isHost)));
+    }
+  }else if(v.phase==='setup'&&!isHost){
+    setStatus('ゲームマスターが出題するのを待っています…');
+  }
+}
+function summaryText(){
+  const v=view;
+  let s='【ウミガメのスープ まとめ】\n\n問題文:\n'+v.problem+'\n';
+  if(v.truth)s+='\n真相・答え:\n'+v.truth+'\n';
+  s+='\n質問と回答:\n';
+  if(!v.questions.length)s+='（質問なし）\n';
+  v.questions.forEach((q,i)=>{
+    s+=(i+1)+'. '+q.name+'「'+q.text+'」→ '+(q.answer?ANSWERS[q.answer]:'未回答')+'\n';
+  });
+  return s;
+}
+function renderSummary(){
+  $('gameScreen').classList.add('hidden');
+  $('topScreen').classList.add('hidden');
+  $('summaryScreen').classList.remove('hidden');
+  $('questionText2').textContent=view.problem;
+  $('truthWrap').classList.toggle('hidden',!view.truth);
+  $('truthText').textContent=view.truth||'';
+  const list=$('summaryList');list.innerHTML='';
+  if(!view.questions.length){
+    const e=document.createElement('div');e.className='empty';e.textContent='質問はありませんでした。';
+    list.appendChild(e);
+  }else{
+    view.questions.forEach(q=>{
+      if(q.answer)list.appendChild(qaNode(q,false));
+      else{
+        const n=qaNode(q,false);
+        const a=n.querySelector('.ans.wait');if(a)a.textContent='未回答';
+        list.appendChild(n);
+      }
+    });
+  }
+  $('btnNewGame').classList.toggle('hidden',!isHost);
+}
+
+// ---------- Wire up ----------
+$('btnCreate').onclick=createRoom;
+$('btnJoin').onclick=joinRoom;
+$('btnStart').onclick=gmStart;
+$('btnFinish').onclick=gmFinish;
+$('btnNewGame').onclick=gmNewGame;
+$('btnAsk').onclick=askQuestion;
+$('btnLeave').onclick=leaveRoom;
+$('btnLeave2').onclick=leaveRoom;
+$('btnInvite').onclick=async()=>{
+  const url=location.origin+location.pathname+'?room='+encodeURIComponent(roomCode);
+  try{await navigator.clipboard.writeText(url);setStatus('招待リンクをコピーしました。');}
+  catch(e){setStatus('招待リンク: '+url);}
+};
+$('btnCopySummary').onclick=async()=>{
+  try{await navigator.clipboard.writeText(summaryText());setStatus('まとめをコピーしました。');}
+  catch(e){setStatus('コピーできませんでした。',true);}
+};
+$('roomInput').addEventListener('keydown',e=>{if(e.key==='Enter')joinRoom();});
+$('nameInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('roomInput').focus();});
+
+(function init(){
+  try{
+    const saved=localStorage.getItem('umigame-soup-name');
+    if(saved)$('nameInput').value=saved;
+  }catch(e){}
+  const room=new URLSearchParams(location.search).get('room');
+  if(room)$('roomInput').value=room.toUpperCase();
+  if(!window.Peer)setStatus('接続用ライブラリを読み込めませんでした。ネットに接続して開き直してください。',true);
+})();
+</script>
+</body>
+</html>
