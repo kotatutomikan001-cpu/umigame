@@ -160,7 +160,7 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
 const $=id=>document.getElementById(id);
 const PREFIX='umigame-soup-room-';
 const ANSWERS={yes:'はい',no:'いいえ',irr:'関係ありません',correct:'正解です'};
-const APP_VERSION=4; // bump when sync format changes; invite links carry &v= to beat cache
+const APP_VERSION=5; // bump when sync format changes; invite links carry &v= to beat cache
 
 let peer=null, isHost=false, roomCode='', myName='';
 let conns=new Map(); // host: peerId -> {conn,name}
@@ -277,7 +277,9 @@ function gmStart(){
 }
 function gmAnswer(id,answer){
   const q=state.questions.find(q=>q.id===id);
-  if(!q||q.answer)return;
+  if(!q)return;
+  // Answered questions can be re-answered: pressing a button again changes
+  // the answer (and its supplement / good check) for everyone.
   q.answer=answer;
   // Read the textarea's current value directly: during Japanese IME composition
   // oninput may not have fired yet, so draftNotes alone can miss the supplement.
@@ -428,17 +430,20 @@ function qaNode(q,showButtons){
     a.textContent=(ANSWERS[q.answer]||q.answer)+(q.good?'（いい質問です）':'');
     div.appendChild(a);
     if(q.note)div.appendChild(suppNode(q.note));
-  }else if(showButtons){
+  }
+  if(showButtons){
+    // Host controls stay visible after answering, so a mistaken answer
+    // (and its supplement / good check) can be changed by pressing again.
     const ni=document.createElement('textarea');
     ni.className='noteinput';ni.rows=1;ni.maxLength=500;ni.setAttribute('data-qid',q.id);
     ni.placeholder='補足事項（任意・回答と一緒に全員へ共有されます）';
-    ni.value=draftNotes[q.id]||'';
+    ni.value=(q.id in draftNotes)?draftNotes[q.id]:(q.note||'');
     ni.oninput=()=>{draftNotes[q.id]=ni.value;};
     div.appendChild(ni);
     const gl=document.createElement('label');gl.className='goodcheck';
     const cb=document.createElement('input');
     cb.type='checkbox';cb.className='goodinput';cb.setAttribute('data-qid',q.id);
-    cb.checked=!!draftGood[q.id];
+    cb.checked=(q.id in draftGood)?!!draftGood[q.id]:!!q.good;
     cb.onchange=()=>{draftGood[q.id]=cb.checked;};
     const gt=document.createElement('span');gt.textContent='いい質問です（回答が赤字になります）';
     gl.appendChild(cb);gl.appendChild(gt);
@@ -450,7 +455,12 @@ function qaNode(q,showButtons){
       btns.appendChild(b);
     });
     div.appendChild(btns);
-  }else{
+    if(q.answer){
+      const hint=document.createElement('div');hint.className='note';
+      hint.textContent='答え・補足・チェックを直したら、ボタンを押し直すと全員に反映されます。';
+      div.appendChild(hint);
+    }
+  }else if(!q.answer){
     const a=document.createElement('span');a.className='ans wait';a.textContent='回答待ち';
     div.appendChild(a);
   }
