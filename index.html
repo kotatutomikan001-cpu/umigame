@@ -42,9 +42,10 @@ h2{font-size:17px;margin:4px 0 8px;color:#0d5c63}
 .ans.no{background:#fde2e2;color:#b03a2e}
 .ans.irr{background:#e8e8f0;color:#55556e}
 .ans.wait{background:#fff3cd;color:#8a6d1a}
-.ansbtns{display:flex;gap:8px;margin-top:6px}
-.ansbtns button{margin:0;padding:10px 4px;font-size:15px}
-.ansbtns .b-yes{background:#2ea36b}.ansbtns .b-no{background:#d95f4b}.ansbtns .b-irr{background:#7a7a96}
+.ans.correct{background:#ffe9a8;color:#8a5a00;border:1.5px solid #e6b800}
+.ansbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.ansbtns button{margin:0;padding:10px 4px;font-size:15px;flex:1 1 40%}
+.ansbtns .b-yes{background:#2ea36b}.ansbtns .b-no{background:#d95f4b}.ansbtns .b-irr{background:#7a7a96}.ansbtns .b-correct{background:#e6a817}
 .supp{margin-top:6px;background:#fff8e6;border:1.5px solid #f0d48a;border-radius:10px;padding:8px 10px;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
 .supp .who{color:#8a6d1a}
 .noteinput{margin-top:6px;min-height:44px;font-size:15px}
@@ -59,7 +60,11 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
 <body>
 <main>
 <h1>🐢 ウミガメのスープ 部屋</h1>
-<p class="sub">ゲームマスターと回答者に分かれて遊ぶ水平思考クイズ</p>
+<p class="sub">ゲームマスターと回答者に分かれて遊ぶ水平思考クイズ<br><span id="versionLabel"></span></p>
+<div id="versionNotice" class="card hidden" style="border-color:#e07856">
+  <div id="versionNoticeText" style="font-size:14px;line-height:1.6"></div>
+  <button id="btnReload" class="danger">最新版を読み込み直す</button>
+</div>
 <div id="status"></div>
 
 <section id="topScreen">
@@ -140,6 +145,7 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
     <label>質問と回答の一覧</label>
     <div id="summaryList"></div>
     <button id="btnCopySummary">まとめをテキストでコピー</button>
+    <button id="btnResume" class="subbtn hidden">続ける（プレイに戻る）</button>
     <button id="btnNewGame" class="hidden">新しい問題を出す（ゲームマスター）</button>
     <button id="btnLeave2" class="subbtn">部屋を出る</button>
   </div>
@@ -150,7 +156,8 @@ input[type=file]{width:100%;font-size:15px;padding:8px 0}
 'use strict';
 const $=id=>document.getElementById(id);
 const PREFIX='umigame-soup-room-';
-const ANSWERS={yes:'はい',no:'いいえ',irr:'関係ありません'};
+const ANSWERS={yes:'はい',no:'いいえ',irr:'関係ありません',correct:'正解です'};
+const APP_VERSION=3; // bump when sync format changes; invite links carry &v= to beat cache
 
 let peer=null, isHost=false, roomCode='', myName='';
 let conns=new Map(); // host: peerId -> {conn,name}
@@ -164,6 +171,10 @@ let state={phase:'setup',problem:'',truth:'',image:'',imageId:0,questions:[],not
 let view={phase:'setup',problem:'',truth:'',image:'',questions:[],notes:[],members:[]};
 
 function setStatus(msg,err){const s=$('status');s.textContent=msg||'';s.className=err?'err':'';}
+function showVersionNotice(msg){
+  $('versionNoticeText').textContent=msg;
+  $('versionNotice').classList.remove('hidden');
+}
 function esc(s){return String(s==null?'':s);}
 function genCode(){
   const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -171,7 +182,7 @@ function genCode(){
   return c;
 }
 function publicState(withImage){
-  const s={phase:state.phase,problem:state.problem,
+  const s={ver:APP_VERSION,phase:state.phase,problem:state.problem,
     truth:state.phase==='finished'?state.truth:'',
     questions:state.questions.map(q=>({id:q.id,ord:q.ord,name:q.name,text:q.text,answer:q.answer,note:q.note||''})),
     notes:state.notes.map(n=>({id:n.id,ord:n.ord,text:n.text})),
@@ -234,7 +245,12 @@ function hostOnData(conn,d){
     const name=esc(d.name).slice(0,20)||'回答者';
     conns.set(conn.peer,{conn:conn,name:name});
     refreshMembers();broadcast();
-    setStatus(name+'さんが参加しました。');
+    if(d.ver!==APP_VERSION){
+      try{conn.send({t:'version',ver:APP_VERSION});}catch(e){}
+      setStatus(name+'さんが古い版（キャッシュ）で参加しています。補足事項などが表示されない場合があるので、招待リンクから開き直すよう伝えてください。',true);
+    }else{
+      setStatus(name+'さんが参加しました。');
+    }
   }else if(d.t==='ask'){
     if(state.phase!=='playing')return;
     const c=conns.get(conn.peer);if(!c)return;
@@ -259,8 +275,17 @@ function gmAnswer(id,answer){
   const q=state.questions.find(q=>q.id===id);
   if(!q||q.answer)return;
   q.answer=answer;
-  q.note=esc(draftNotes[id]).trim().slice(0,500);
+  // Read the textarea's current value directly: during Japanese IME composition
+  // oninput may not have fired yet, so draftNotes alone can miss the supplement.
+  const ta=document.querySelector('textarea.noteinput[data-qid="'+id+'"]');
+  q.note=esc(ta?ta.value:draftNotes[id]).trim().slice(0,500);
   delete draftNotes[id];
+  if(answer==='correct'){
+    state.phase='finished';
+    broadcast();
+    setStatus('正解です！終了してまとめを表示しています。');
+    return;
+  }
   broadcast();
 }
 function gmPostNote(){
@@ -274,6 +299,12 @@ function gmPostNote(){
 function gmFinish(){
   state.phase='finished';broadcast();
   setStatus('終了しました。まとめを表示しています。');
+}
+function gmResume(){
+  if(state.phase!=='finished')return;
+  state.phase='playing';
+  broadcast();
+  setStatus('プレイに戻りました。');
 }
 function gmNewGame(){
   state={phase:'setup',problem:'',truth:'',image:'',imageId:state.imageId+1,questions:[],notes:[],members:state.members};
@@ -297,12 +328,19 @@ function joinRoom(){
     hostConn=peer.connect(PREFIX+code,{reliable:true});
     hostConn.on('open',()=>{
       opened=true;
-      hostConn.send({t:'hello',name:myName});
+      hostConn.send({t:'hello',name:myName,ver:APP_VERSION});
       showGame();
       setStatus('部屋 '+code+' に入りました。');
     });
     hostConn.on('data',d=>{
+      if(d&&d.t==='version'&&d.ver!==APP_VERSION){
+        showVersionNotice('ゲームマスター側と版が違います（こちら ver.'+APP_VERSION+'）。補足事項などが表示されない場合があります。最新版を読み込み直してください。');
+        return;
+      }
       if(d&&d.t==='state'){
+        if(d.state.ver!==APP_VERSION){
+          showVersionNotice('ゲームマスター側が古い版のままです。補足事項などが表示されない場合があります。ゲームマスターにページを開き直すよう伝えてください。');
+        }
         if('image' in d.state)cachedImage=d.state.image||'';
         view=d.state;view.image=cachedImage;
         if(!view.notes)view.notes=[];
@@ -383,13 +421,13 @@ function qaNode(q,showButtons){
     if(q.note)div.appendChild(suppNode(q.note));
   }else if(showButtons){
     const ni=document.createElement('textarea');
-    ni.className='noteinput';ni.rows=1;ni.maxLength=500;
+    ni.className='noteinput';ni.rows=1;ni.maxLength=500;ni.setAttribute('data-qid',q.id);
     ni.placeholder='補足事項（任意・回答と一緒に全員へ共有されます）';
     ni.value=draftNotes[q.id]||'';
     ni.oninput=()=>{draftNotes[q.id]=ni.value;};
     div.appendChild(ni);
     const btns=document.createElement('div');btns.className='ansbtns';
-    [['yes','はい','b-yes'],['no','いいえ','b-no'],['irr','関係ありません','b-irr']].forEach(([v,label,cls])=>{
+    [['yes','はい','b-yes'],['no','いいえ','b-no'],['irr','関係ありません','b-irr'],['correct','正解です','b-correct']].forEach(([v,label,cls])=>{
       const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=label;
       b.onclick=()=>gmAnswer(q.id,v);
       btns.appendChild(b);
@@ -478,6 +516,7 @@ function renderSummary(){
     });
   }
   $('btnNewGame').classList.toggle('hidden',!isHost);
+  $('btnResume').classList.toggle('hidden',!isHost);
 }
 
 // ---------- Problem image ----------
@@ -531,14 +570,21 @@ $('btnJoin').onclick=joinRoom;
 $('btnStart').onclick=gmStart;
 $('btnFinish').onclick=gmFinish;
 $('btnNewGame').onclick=gmNewGame;
+$('btnResume').onclick=gmResume;
 $('btnAsk').onclick=askQuestion;
 $('btnGmNote').onclick=gmPostNote;
 $('imageInput').addEventListener('change',e=>onImageChosen(e.target.files&&e.target.files[0]));
 $('btnRemoveImage').onclick=()=>{pendingImage='';$('imageInput').value='';updateImagePreview();setStatus('画像を外しました。');};
+$('btnReload').onclick=()=>{
+  const q=new URLSearchParams(location.search);
+  if(roomCode)q.set('room',roomCode);
+  q.set('v',APP_VERSION);q.set('_',Date.now());
+  location.search=q.toString();
+};
 $('btnLeave').onclick=leaveRoom;
 $('btnLeave2').onclick=leaveRoom;
 $('btnInvite').onclick=async()=>{
-  const url=location.origin+location.pathname+'?room='+encodeURIComponent(roomCode);
+  const url=location.origin+location.pathname+'?room='+encodeURIComponent(roomCode)+'&v='+APP_VERSION;
   try{await navigator.clipboard.writeText(url);setStatus('招待リンクをコピーしました。');}
   catch(e){setStatus('招待リンク: '+url);}
 };
@@ -550,6 +596,7 @@ $('roomInput').addEventListener('keydown',e=>{if(e.key==='Enter')joinRoom();});
 $('nameInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('roomInput').focus();});
 
 (function init(){
+  $('versionLabel').textContent='ver.'+APP_VERSION;
   try{
     const saved=localStorage.getItem('umigame-soup-name');
     if(saved)$('nameInput').value=saved;
